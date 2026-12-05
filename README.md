@@ -1,6 +1,6 @@
 # CMU Mocap Viewer
 
-Browse all 2,548 clips of the CMU Graphics Lab motion-capture database on a VRM character, by category or search.
+Browse all 2,548 clips of the CMU Graphics Lab motion-capture database on a low-poly mannequin, by category or search.
 
 Live site: https://samj12.github.io/cmu-mocap-viewer/
 
