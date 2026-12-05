@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMU Mocap Browser</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a working tool, quiet and quick, like a mocap stage's control desk.
+   IDEA: a capture stage — dark volume with a lit floor; the clip list is the take sheet.
+   PICTURE: the VRM character performing the selected take, large, on the stage.
+   COLOUR and TYPE: stage charcoal, signal orange accent, Archivo + JetBrains Mono for take ids.
+   LAYOUT: stage left (or top on phone), take sheet right with search; transport under the stage. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f0,#121316);--panel:light-dark(#ffffff,#1a1c20);--ink:light-dark(#16181c,#ecebe7);--mute:light-dark(#61646b,#9a9ca3);--line:light-dark(#e2e0db,#2a2d33);--acc:#ff6a1a;--sel:light-dark(#fff0e6,#2b2018)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100dvh}
+.stage{position:relative;background:radial-gradient(120% 90% at 50% 0%,#2a2d35 0%,#131418 60%,#0c0d10 100%);display:flex;flex-direction:column}
+.view{position:relative;flex:1}
+.view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hud{position:absolute;left:16px;top:14px;right:16px;color:#ecebe7;pointer-events:none}
+.hud h1{margin:0;font-size:clamp(20px,2.4vw,30px);line-height:1.05;font-weight:800}
+.hud p{margin:4px 0 0;color:#b5b7bd;font-size:15px;max-width:60ch}
+.load{position:absolute;inset:0;display:grid;place-items:center;color:#ecebe7;font-size:15px}
+.bar{width:220px;height:4px;background:#2a2d33;border-radius:2px;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.tp{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;background:#0c0d10;color:#ecebe7;border-top:1px solid #22252b}
+.tp button{min-height:44px;min-width:44px;padding:0 14px;border-radius:8px;border:1px solid #33363d;background:#1b1d22;cursor:pointer}
+.tp button:hover{border-color:var(--acc)}
+.tp .play{background:var(--acc);border-color:var(--acc);color:#140800;font-weight:800;min-width:72px}
+.tp input[type=range]{flex:1 1 160px;accent-color:var(--acc);height:44px}
+.tp .t{font-size:13px;color:#b5b7bd;white-space:nowrap}
+.tp select{min-height:44px;border-radius:8px;border:1px solid #33363d;background:#1b1d22;padding:0 8px;font-size:16px}
+.copy{display:flex;gap:8px;flex-wrap:wrap;padding:0 14px 12px;background:#0c0d10}
+.copy button{min-height:40px;padding:0 12px;border-radius:8px;border:1px solid #33363d;background:#1b1d22;color:#ecebe7;cursor:pointer;font-size:14px}
+.copy .msg{color:#b5b7bd;font-size:13px;align-self:center;overflow-wrap:anywhere}
+</style>
+<div class="app">
+<section class="stage">
+  <div class="view" id="view">
+    <div class="hud"><h1 id="title">Pick a take</h1><p id="desc">2,548 CMU motion-capture clips, played on your Panam model.</p></div>
+    <div class="load" id="load"><div><div id="ltxt">Loading model…</div><div class="bar"><i id="lbar"></i></div></div></div>
+  </div>
+  <div class="tp">
+    <button class="play" id="play" aria-label="Play or pause">Pause</button>
+    <button id="prev" aria-label="Previous clip">◀</button>
+    <button id="next" aria-label="Next clip">▶</button>
+    <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Scrub">
+    <span class="t mono" id="time">0.0 / 0.0 s</span>
+    <select id="speed" aria-label="Speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+    <button id="place" aria-label="Toggle in place">In place: off</button>
+  </div>
+  <div class="copy">
+    <button id="cid">Copy name</button>
+    <button id="curl">Copy BVH link</button>
+    <span class="msg mono" id="msg"></span>
+  </div>
+</section>
+<style>
+.side{display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);height:100dvh}
+.sh{padding:16px 16px 10px;border-bottom:1px solid var(--line)}
+.sh h2{margin:0 0 8px;font-size:17px;font-weight:800}
+.sh input{width:100%;min-height:44px;font-size:16px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{min-height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:14px;white-space:nowrap}
+.chip span{color:var(--mute);margin-left:4px;font-size:12px}
+.chip[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:#140800;font-weight:600}
+.chip[aria-selected=true] span{color:#140800}
+@media(max-width:800px){.chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}}
+.sh small{display:block;margin-top:6px;color:var(--mute);font-size:13px}
+.list{flex:1;overflow-y:auto;overscroll-behavior:contain}
+.sub{position:sticky;top:0;background:var(--panel);padding:10px 16px 4px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line);z-index:1}
+.sub b{color:var(--ink)}
+.row{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;width:100%;text-align:start;padding:9px 16px;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer;font-size:15px;min-height:44px;align-items:baseline}
+.row:hover{background:var(--sel)}
+.row[aria-current=true]{background:var(--sel);box-shadow:inset 3px 0 var(--acc)}
+.row .id{font-size:13px;color:var(--acc)}
+.empty{padding:24px 16px;color:var(--mute)}
+@media(max-width:800px){
+  body{overflow:auto}
+  .app{grid-template-columns:1fr;height:auto}
+  .stage{height:70dvh;min-height:420px}
+  .side{height:auto;border-left:0}
+  .list{max-height:none;overflow:visible}
+}
+</style>
+<aside class="side">
+  <div class="sh">
+    <h2>Takes</h2>
+    <input id="q" type="search" placeholder="Search: walk, jump, dance, 86_02…" aria-label="Search clips">
+    <div class="chips" id="chips" role="tablist" aria-label="Categories"></div>
+    <small id="count">Loading list…</small>
+  </div>
+  <div class="list" id="list"></div>
+</aside>
+</div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.181.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/",
+  "@pixiv/three-vrm":"https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.js"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RAW = 'https://raw.githubusercontent.com/sfd158/cmu-mocap/master/data/';
+const MODEL_BYTES = 11578073;
+const pad = n =>String(n).padStart(3,'0');
+
+// ---------- scene ----------
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32,1,0.05,100);
+camera.position.set(0,1.2,4.2);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0,0.95,0); controls.enableDamping = true; controls.update();
+scene.add(new THREE.HemisphereLight(0xffffff,0x2a2d35,1.6));
+const key = new THREE.DirectionalLight(0xffffff,2.2); key.position.set(1.5,3,2.5); scene.add(key);
+const grid = new THREE.GridHelper(20,40,0xff6a1a,0x34373f); grid.material.transparent=true; grid.material.opacity=.55; scene.add(grid);
+const disc = new THREE.Mesh(new THREE.CircleGeometry(0.45,40), new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.35}));
+disc.rotation.x = -Math.PI/2; disc.position.y = 0.002; scene.add(disc);
+const ro = new ResizeObserver(() => { const w=view.clientWidth,h=view.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); });
+ro.observe(view);
+
+// ---------- bone map: VRM bone <- CMU joint, rest direction from joint to target ----------
+const MAP = [
+  ['hips','Hips','Spine'],['spine','LowerBack','Spine'],['chest','Spine','Spine1'],['upperChest','Spine1','Neck1'],
+  ['neck','Neck1','Head'],['head','Head','END:Head'],
+  ['leftShoulder','LeftShoulder','LeftArm'],['leftUpperArm','LeftArm','LeftForeArm'],['leftLowerArm','LeftForeArm','LeftHand'],['leftHand','LeftHand','DIR:LeftForeArm>LeftHand'],
+  ['rightShoulder','RightShoulder','RightArm'],['rightUpperArm','RightArm','RightForeArm'],['rightLowerArm','RightForeArm','RightHand'],['rightHand','RightHand','DIR:RightForeArm>RightHand'],
+  ['leftUpperLeg','LeftUpLeg','LeftLeg'],['leftLowerLeg','LeftLeg','LeftFoot'],['leftFoot','LeftFoot','LeftToeBase'],['leftToes','LeftToeBase','END:LeftToeBase'],
+  ['rightUpperLeg','RightUpLeg','RightLeg'],['rightLowerLeg','RightLeg','RightFoot'],['rightFoot','RightFoot','RightToeBase'],['rightToes','RightToeBase','END:RightToeBase'],
+];
+const VCHILD = {hips:'spine',spine:'chest',chest:'upperChest',upperChest:'neck',neck:'head',head:null,
+  leftShoulder:'leftUpperArm',leftUpperArm:'leftLowerArm',leftLowerArm:'leftHand',leftHand:'leftMiddleProximal',
+  rightShoulder:'rightUpperArm',rightUpperArm:'rightLowerArm',rightLowerArm:'rightHand',rightHand:'rightMiddleProximal',
+  leftUpperLeg:'leftLowerLeg',leftLowerLeg:'leftFoot',leftFoot:'leftToes',leftToes:null,
+  rightUpperLeg:'rightLowerLeg',rightLowerLeg:'rightFoot',rightFoot:'rightToes',rightToes:null};
+const VPARENT = {hips:null,spine:'hips',chest:'spine',upperChest:'chest',neck:'upperChest',head:'neck',
+  leftShoulder:'upperChest',leftUpperArm:'leftShoulder',leftLowerArm:'leftUpperArm',leftHand:'leftLowerArm',
+  rightShoulder:'upperChest',rightUpperArm:'rightShoulder',rightLowerArm:'rightUpperArm',rightHand:'rightLowerArm',
+  leftUpperLeg:'hips',leftLowerLeg:'leftUpperLeg',leftFoot:'leftLowerLeg',leftToes:'leftFoot',
+  rightUpperLeg:'hips',rightLowerLeg:'rightUpperLeg',rightFoot:'rightLowerLeg',rightToes:'rightFoot'};
+
+let vrm = null, vRest = {}, vHipsY = 1, vDrop = 1, bones = [];
+let DB = null, rows = [], cur = -1, clip = null, playing = true, t = 0, speed = 1, inPlace = false;
+const binCache = new Map();
+
+// ---------- load model with progress ----------
+async function fetchProgress(url, onp){
+  const r = await fetch(url); if(!r.ok) throw new Error(url+' '+r.status);
+  const total = +r.headers.get('content-length') || 0; const rd = r.body.getReader(); const parts=[]; let got=0;
+  for(;;){ const {done,value} = await rd.read(); if(done) break; parts.push(value); got+=value.length; onp(got,total); }
+  const out = new Uint8Array(got); let o=0; for(const p of parts){ out.set(p,o); o+=p.length; } return out.buffer;
+}
+// Data files are lossless RGB PNGs: first 4 bytes = payload length (little-endian), then payload.
+// Decoded by hand (no canvas), so no browser colour management can touch the bytes.
+async function unpackPng(buf){
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let p = 8, W = 0, H = 0; const idat = [];
+  while(p < u8.length){
+    const len = dv.getUint32(p), type = String.fromCharCode(u8[p+4],u8[p+5],u8[p+6],u8[p+7]);
+    if(type==='IHDR'){ W = dv.getUint32(p+8); H = dv.getUint32(p+12); }
+    else if(type==='IDAT') idat.push(u8.subarray(p+8, p+8+len));
+    else if(type==='IEND') break;
+    p += 12 + len;
+  }
+  const z = await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+  const raw = new Uint8Array(z), bpp = 3, stride = W*bpp, out = new Uint8Array(stride*H);
+  for(let y=0; y<H; y++){
+    const ft = raw[y*(stride+1)], src = y*(stride+1)+1, o = y*stride, po = o - stride;
+    for(let x=0; x<stride; x++){
+      const a = x>=bpp ? out[o+x-bpp] : 0, b = y ? out[po+x] : 0, c = (y && x>=bpp) ? out[po+x-bpp] : 0;
+      let v = raw[src+x];
+      if(ft===1) v += a; else if(ft===2) v += b; else if(ft===3) v += (a+b)>>1;
+      else if(ft===4){ const pp=a+b-c, pa=Math.abs(pp-a), pb=Math.abs(pp-b), pc=Math.abs(pp-c); v += (pa<=pb&&pa<=pc)?a:(pb<=pc?b:c); }
+      out[o+x] = v & 255;
+    }
+  }
+  const n = (out[0] | out[1]<<8 | out[2]<<16 | out[3]<<24) >>> 0;
+  return out.slice(4, 4+n);
+}
+async function loadPacked(urls, onp){
+  let done = 0; const outs = [];
+  for(const u of urls){ const b = await fetchProgress(u,(g)=>onp(done+g)); done += b.byteLength; outs.push(await unpackPng(b)); }
+  const len = outs.reduce((a,o)=>a+o.length,0), all = new Uint8Array(len); let o=0; for(const p of outs){ all.set(p,o); o+=p.length; }
+  return all.buffer;
+}
+async function loadModel(){
+  const buf = await loadPacked(['png/panam-0.png','png/panam-1.png'], g => { $('ltxt').textContent = `Loading model… ${(g/1048576).toFixed(1)} MB`; $('lbar').style.width = Math.min(100, 100*g/MODEL_BYTES)+'%'; });
+  const loader = new GLTFLoader(); loader.register(p => new VRMLoaderPlugin(p));
+  const gltf = await new Promise((res,rej)=>loader.parse(buf,'',res,rej));
+  vrm = gltf.userData.vrm;
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  if (VRMUtils.combineSkeletons) VRMUtils.combineSkeletons(gltf.scene);
+  if (vrm.meta && vrm.meta.metaVersion === '0') VRMUtils.rotateVRM0(vrm);
+  vrm.scene.traverse(o => { o.frustumCulled = false; });
+  scene.add(vrm.scene);
+  vrm.update(0); vrm.scene.updateMatrixWorld(true);
+  const P = n => { const b = vrm.humanoid.getNormalizedBoneNode(n); return b ? b.getWorldPosition(new THREE.Vector3()) : null; };
+  for (const [vb] of MAP){
+    const b = P(vb); if(!b) continue;
+    let c = VCHILD[vb] ? P(VCHILD[vb]) : null;
+    let d = c ? c.sub(b) : null;
+    if(!d || d.lengthSq() < 1e-8){
+      if(vb==='head') d = new THREE.Vector3(0,1,0);
+      else if(vb.endsWith('Toes')) d = new THREE.Vector3(0,0,1);
+      else if(vb.endsWith('Hand')) d = P(vb).sub(P(VPARENT[vb]));
+    }
+    vRest[vb] = d.normalize();
+  }
+  vHipsY = P('hips').y; vDrop = P('hips').y - P('leftFoot').y;
+  $('load').hidden = true;
+}
+
+// ---------- retarget a clip into per-frame VRM local quaternions ----------
+function prepare(rec, data){
+  const sk = DB.skel[rec[2]]; const nj = sk.names.length; const J = {}; sk.names.forEach((n,i)=>J[n]=i);
+  const restPos = []; for(let i=0;i<nj;i++){ const o=new THREE.Vector3(...sk.offsets[i]); restPos[i] = sk.parents[i]<0 ? o : o.add(restPos[sk.parents[i]]); }
+  const dirOf = spec => {
+    if(spec.startsWith('END:')){ const n=spec.slice(4); return new THREE.Vector3(...(sk.ends[n]||[0,1,0])).normalize(); }
+    if(spec.startsWith('DIR:')){ const [a,b]=spec.slice(4).split('>'); return restPos[J[b]].clone().sub(restPos[J[a]]).normalize(); }
+    return null;
+  };
+  const use = MAP.filter(([vb]) => vRest[vb] && vrm.humanoid.getNormalizedBoneNode(vb));
+  const corr = use.map(([vb,j,to]) => {
+    let d = dirOf(to) || restPos[J[to]].clone().sub(restPos[J[j]]);
+    if (d.lengthSq() < 1e-8) d = vRest[vb].clone();
+    return new THREE.Quaternion().setFromUnitVectors(vRest[vb], d.normalize());
+  });
+  const parentIdx = use.map(([vb]) => { let p = VPARENT[vb]; while(p && !use.find(u=>u[0]===p)) p = VPARENT[p]; return p ? use.findIndex(u=>u[0]===p) : -1; });
+  const nf = rec[4], stride = 3 + nj*3;
+  const Q = new Float32Array(nf*use.length*4), Pz = new Float32Array(nf*3);
+  const legSrc = restPos[J.Hips].y - restPos[J.LeftFoot].y; const sc = vDrop / legSrc;
+  const world = Array.from({length:nj},()=>new THREE.Quaternion()), loc = new THREE.Quaternion(), ax = new THREE.Quaternion();
+  const AX = {X:new THREE.Vector3(1,0,0),Y:new THREE.Vector3(0,1,0),Z:new THREE.Vector3(0,0,1)};
+  const R = use.map(()=>new THREE.Quaternion()), tmp = new THREE.Quaternion();
+  const x0 = data[0]/100, z0 = data[2]/100;
+  for(let f=0; f<nf; f++){
+    const b = f*stride;
+    for(let i=0;i<nj;i++){
+      loc.identity(); const ord = sk.orders[i];
+      for(let k=0;k<3;k++){ ax.setFromAxisAngle(AX[ord[k]], data[b+3+i*3+k]/32767*Math.PI); loc.multiply(ax); }
+      const p = sk.parents[i]; world[i].copy(p<0 ? loc : tmp.copy(world[p]).multiply(loc));
+    }
+    for(let u=0;u<use.length;u++){
+      R[u].copy(world[J[use[u][1]]]).multiply(corr[u]);
+      const pi = parentIdx[u]; const L = pi<0 ? R[u] : tmp.copy(R[pi]).invert().multiply(R[u]);
+      Q.set([L.x,L.y,L.z,L.w], (f*use.length+u)*4);
+    }
+    Pz[f*3] = (data[b]/100 - x0)*sc; Pz[f*3+1] = data[b+1]/100*sc; Pz[f*3+2] = (data[b+2]/100 - z0)*sc;
+  }
+  return {rec, nf, fps:rec[5], Q, Pz, nodes: use.map(([vb]) => vrm.humanoid.getNormalizedBoneNode(vb)), dur:(nf-1)/rec[5]};
+}
+
+async function getSubject(s){
+  if(!binCache.has(s)) binCache.set(s, fetchProgress('png/'+pad(s)+'.png',()=>{}).then(unpackPng).then(u=>u.buffer));
+  return binCache.get(s);
+}
+
+async function select(i, scroll){
+  if(i<0 || i>=DB.clips.length) return;
+  cur = i; const rec = DB.clips[i];
+  document.querySelectorAll('.row[aria-current=true]').forEach(r=>r.removeAttribute('aria-current'));
+  const el = document.querySelector(`.row[data-i="${i}"]`); if(el){ el.setAttribute('aria-current','true'); if(scroll) el.scrollIntoView({block:'nearest'}); }
+  $('title').textContent = rec[0]; $('desc').textContent = rec[1] + ' · subject ' + rec[2] + ' (' + (DB.subjects[rec[2]]||'') + ')';
+  $('msg').textContent = '';
+  try{ localStorage.setItem('cmu-last', rec[0]); }catch(e){}
+  if(!vrm){ await modelReady; }
+  $('desc').textContent += ' · loading…';
+  const buf = await getSubject(rec[2]); if(cur!==i) return;
+  const nj = DB.skel[rec[2]].names.length;
+  const data = new Int16Array(buf, rec[3], rec[4]*(3+nj*3));
+  clip = prepare(rec, data); t = 0;
+  $('desc').textContent = rec[1] + ' · subject ' + rec[2] + ' (' + (DB.subjects[rec[2]]||'') + ')';
+}
+
+// ---------- list ----------
+let cat = -1;
+function renderChips(){
+  const counts = DB.cats.map(()=>0); DB.clips.forEach(c => (c[6]||[]).forEach(k => counts[k]++));
+  $('chips').innerHTML = `<button class="chip" role="tab" data-c="-1" aria-selected="${cat<0}">All<span>${DB.clips.length}</span></button>` +
+    DB.cats.map((n,k) => `<button class="chip" role="tab" data-c="${k}" aria-selected="${cat===k}">${esc(n)}<span>${counts[k]}</span></button>`).join('');
+}
+$('chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return; cat = +b.dataset.c; try{ localStorage.setItem('cmu-cat', cat); }catch(_){} renderChips(); renderList(); $('list').scrollTop = 0; });
+function renderList(){
+  const q = $('q').value.trim().toLowerCase(); const terms = q.split(/\s+/).filter(Boolean);
+  let html = '', last = -1, n = 0;
+  DB.clips.forEach((c,i) => {
+    if(cat >= 0 && !(c[6]||[]).includes(cat)) return;
+    const hay = (c[0]+' '+c[1]+' '+(DB.subjects[c[2]]||'')).toLowerCase();
+    if(terms.length && !terms.every(t=>hay.includes(t))) return;
+    if(c[2]!==last){ last=c[2]; html += `<div class="sub"><b>Subject ${c[2]}</b> · ${esc(DB.subjects[c[2]]||'')}</div>`; }
+    html += `<button class="row" data-i="${i}"${i===cur?' aria-current="true"':''}><span class="id mono">${esc(c[0])}</span><span>${esc(c[1])}</span></button>`; n++;
+  });
+  $('list').innerHTML = html || '<div class="empty">No clips match that search.</div>';
+  $('count').textContent = `${n.toLocaleString()} of ${DB.clips.length.toLocaleString()} clips · arrow keys step through`;
+}
+$('list').addEventListener('click', e => { const r = e.target.closest('.row'); if(r) select(+r.dataset.i); });
+let qt; $('q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(renderList, 120); });
+const visible = () => [...document.querySelectorAll('.row')].map(r=>+r.dataset.i);
+function step(d){ const v = visible(); if(!v.length) return; const k = v.indexOf(cur); select(v[k<0?0:Math.max(0,Math.min(v.length-1,k+d))], true); }
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+addEventListener('keydown', e => { if(e.target.tagName==='INPUT' && e.target.type==='search' && !['ArrowDown','ArrowUp'].includes(e.key)) return;
+  if(e.key==='ArrowDown'){ e.preventDefault(); step(1); } else if(e.key==='ArrowUp'){ e.preventDefault(); step(-1); }
+  else if(e.key===' ' && e.target.tagName!=='INPUT'){ e.preventDefault(); togglePlay(); } });
+
+// ---------- transport ----------
+function togglePlay(){ playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; }
+$('play').onclick = togglePlay;
+$('speed').onchange = e => speed = +e.target.value;
+$('place').onclick = () => { inPlace = !inPlace; $('place').textContent = 'In place: ' + (inPlace?'on':'off'); };
+let scrubbing = false;
+$('scrub').addEventListener('input', e => { scrubbing = true; if(clip) t = e.target.value/1000*clip.dur; });
+$('scrub').addEventListener('change', () => scrubbing = false);
+async function copy(text){
+  try{ await navigator.clipboard.writeText(text); $('msg').textContent = 'Copied: ' + text; }
+  catch(e){ $('msg').textContent = text; }
+}
+$('cid').onclick = () => { if(cur>=0) copy(DB.clips[cur][0]); };
+$('curl').onclick = () => { if(cur>=0){ const c = DB.clips[cur]; copy(RAW + pad(c[2]) + '/' + c[0] + '.bvh'); } };
+
+// ---------- loop ----------
+const clock = new THREE.Clock(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), follow = new THREE.Vector3(0,0.95,0);
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if(vrm && clip){
+    if(playing && !scrubbing) t = (t + dt*speed) % clip.dur;
+    const fr = t*clip.fps, f0 = Math.floor(fr), f1 = Math.min(f0+1, clip.nf-1), a = fr - f0, nb = clip.nodes.length;
+    for(let u=0; u<nb; u++){
+      qa.fromArray(clip.Q, (f0*nb+u)*4); qb.fromArray(clip.Q, (f1*nb+u)*4);
+      clip.nodes[u].quaternion.copy(qa).slerp(qb, a);
+    }
+    const P = clip.Pz, x = P[f0*3]+(P[f1*3]-P[f0*3])*a, y = P[f0*3+1]+(P[f1*3+1]-P[f0*3+1])*a, z = P[f0*3+2]+(P[f1*3+2]-P[f0*3+2])*a;
+    const hips = clip.nodes[0];
+    hips.position.set(inPlace?0:x, y, inPlace?0:z);
+    disc.position.x = hips.position.x; disc.position.z = hips.position.z;
+    follow.set(hips.position.x, 0.95, hips.position.z);
+    const d = follow.clone().sub(controls.target).multiplyScalar(Math.min(1, dt*3));
+    controls.target.add(d); camera.position.add(d);
+    if(!scrubbing) $('scrub').value = Math.round(t/clip.dur*1000);
+    $('time').textContent = `${t.toFixed(1)} / ${clip.dur.toFixed(1)} s`;
+  }
+  if(vrm) vrm.update(dt);
+  controls.update(); renderer.render(scene, camera);
+});
+
+// ---------- boot ----------
+const modelReady = loadModel().catch(e => { $('ltxt').textContent = 'Could not load the model: ' + e.message; });
+fetch('clips.json').then(r=>r.json()).then(d => {
+  DB = d; try{ const k = +localStorage.getItem('cmu-cat'); if(k >= 0 && k < DB.cats.length && localStorage.getItem('cmu-cat') !== null) cat = k; }catch(_){}
+  renderChips(); renderList();
+  let start = 0; try{ const l = localStorage.getItem('cmu-last'); const k = DB.clips.findIndex(c=>c[0]===l); if(k>=0) start = k; else start = Math.max(0, DB.clips.findIndex(c=>c[0]==='02_01')); }catch(e){}
+  select(start, true);
+}).catch(e => { $('count').textContent = 'Could not load the clip list.'; });
+}
+</script>
+</body>
+</html>
